@@ -72,6 +72,8 @@ Not configured for this deployment: Outlook host sync and transactional email. D
 
 The cron worker is deployed through the gated GitHub workflow and provides health monitoring. No transactional email provider is configured, so reminder sends remain deferred in [issue #4](https://github.com/alabut/CloudMeet/issues/4). Do not enable Emailit. Its `APP_URL` is a plain var in the worker's `wrangler.toml`; do not recreate the old secret override that previously broke health checks. The workflow maintains the separate cron and watchdog secrets.
 
+The worker checks Google Calendar every 15 minutes. Set the Healthchecks.io **CloudMeet cron** check to a Simple schedule with a 15-minute period and 20-minute grace before deploying this cadence. Ordinary scheduled probe failures are logged and leave the watchdog waiting for the next success. Healthchecks alerts after 35 minutes without success. A confirmed Google disconnect or a required calendar check failure on a live booking path still sends an immediate failure signal.
+
 ## 7. Custom domain: schedule.alabut.com — live
 
 Added via the Cloudflare API (`POST .../pages/projects/cloudmeet/domains`), which needed only **one** DNS record — no separate TXT validation record was required, since Cloudflare's validation method here was `http` (it validates once the CNAME resolves, using Google as the certificate authority):
