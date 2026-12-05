@@ -364,35 +364,45 @@ test('public booking page has distinct calendar-outage UI state separate from va
 	assert.match(timeSlotSource, /No times available/);
 });
 
-test('scheduled worker reports calendar failure and sends a success signal after recovery', async () => {
+test('scheduled worker alerts immediately for a disconnected calendar and waits on other failures', async (t) => {
 	const { default: worker } = await import('../../workers/cron-reminders/worker.js');
 	const env = {
 		APP_URL: 'https://cloudmeet.test',
 		CRON_SECRET: 'local-test-secret',
 		HEALTHCHECK_URL: 'https://hc.example/check'
 	};
-	const fetches = [];
-	let calendarHealthy = false;
+	let pings = [];
+	let healthResponse;
 	const restore = installFetchMock(async (url) => {
 		const href = String(url);
-		fetches.push(href);
 		if (href.includes('/api/cron/send-reminders')) return jsonResponse({ ok: true });
-		if (href.includes('/api/cron/health')) return jsonResponse({ ok: calendarHealthy });
-		if (href === 'https://hc.example/check/fail' || href === 'https://hc.example/check') {
+		if (href.includes('/api/cron/health')) return healthResponse();
+		if (href === env.HEALTHCHECK_URL || href === `${env.HEALTHCHECK_URL}/fail`) {
+			pings.push(href);
 			return textResponse('ok');
 		}
 		throw new Error(`unexpected fetch ${url}`);
 	});
+	t.after(restore);
 
-	await worker.scheduled({}, env);
-	assert(fetches.includes('https://hc.example/check/fail'));
-
-	calendarHealthy = true;
-	fetches.length = 0;
-	await worker.scheduled({}, env);
-	assert(fetches.includes('https://hc.example/check'));
-	assert(!fetches.includes('https://hc.example/check/fail'));
-	restore();
+	const cases = [
+		['temporary Calendar failure', () => jsonResponse({ ok: false, googleCalendar: 'unknown' }), []],
+		['unexpected success body', () => jsonResponse({}), []],
+		['HTTP failure', () => jsonResponse({ ok: true }, { status: 503 }), []],
+		['non-JSON response', () => textResponse('Bad Gateway', { status: 502 }), []],
+		['connection error', () => { throw new Error('simulated connection error'); }, []],
+		['missing Google connection', () => jsonResponse({ ok: false, googleCalendar: 'missing_token' }), [`${env.HEALTHCHECK_URL}/fail`]],
+		['revoked Google connection', () => jsonResponse({ ok: false, googleCalendar: 'invalid_grant' }), [`${env.HEALTHCHECK_URL}/fail`]],
+		['healthy recovery', () => jsonResponse({ ok: true, googleCalendar: 'healthy' }), [env.HEALTHCHECK_URL]]
+	];
+	for (const [name, response, expectedPings] of cases) {
+		await t.test(name, async () => {
+			healthResponse = response;
+			pings = [];
+			await worker.scheduled({}, env);
+			assert.deepEqual(pings, expectedPings);
+		});
+	}
 });
 
 test('rolling booking window is lower-inclusive and upper-exclusive', async () => {

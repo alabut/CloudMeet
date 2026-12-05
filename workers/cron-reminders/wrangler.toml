@@ -3,7 +3,7 @@ main = "worker.js"
 compatibility_date = "2024-01-01"
 
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["*/15 * * * *"]
 
 # The public app address is not a secret. Keeping it here avoids a stale or
 # malformed secret silently breaking every cron call (Cloudflare error 1003).
